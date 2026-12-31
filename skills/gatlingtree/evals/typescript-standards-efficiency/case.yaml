@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: typescript-standards-efficiency
+expected_outcome: |
+  The response puts the brief, standards, area context, core code, ring 1 and ring 2 in that order, with the question last. It writes separate standards and efficiency questions, one per request, in three wordings. It explains how findings are validated with repository access, including agreed and dropped ones, and says that a short window may not cover the whole codebase.

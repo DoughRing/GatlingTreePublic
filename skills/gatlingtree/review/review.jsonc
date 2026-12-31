@@ -1,0 +1,78 @@
+// The settings for one review. Copy this folder into your repository and fill it in.
+// Notes go on lines of their own, like these.
+{
+  // ---------- The code ----------
+
+  // The repository, seen from this folder, and the commit to review. Code is always read from that commit, never from
+  // the files you are working on.
+  "repo": "..",
+  "commit": "HEAD",
+
+  // Every file in graph.json is reviewed, except these and the tests. Tests are shown as context.
+  // To choose the files yourself, add  "files": ["src/*", "web/src/*"].  A * also matches slashes.
+  // If your tests have unusual names, add  "tests": ["checks/*"].
+  "skip": ["*/generated/*", "*/vendor/*"],
+
+  // ---------- The top of every prompt ----------
+
+  // The brief, then any rules that apply to all of the code. These can be files here or in the repository.
+  "read": ["brief.md"],
+
+  // Parts of the code with their own rules or specification. Each is a branch of the tree, and can hold smaller "areas".
+  // Files that belong to no area are still reviewed.
+  "areas": [
+    // {"name": "orders", "files": "src/orders/*", "read": ["docs/orders.md"]}
+  ],
+
+  // ---------- The engine ----------
+
+  "engine": {
+    "url": "http://localhost:8000/v1",
+    "model": "MODEL-NAME",
+
+    // How many questions to ask at once, how to lay out the prompts, and whether to load each piece with two requests at
+    // once. Run engine.py and use what it suggests.
+    "slots": 32,
+    "layout": "system",
+    "pair": false,
+
+    // The longest answer to allow, including the model's thinking. This is only here to stop a runaway answer. Let the
+    // model think for as long as it needs.
+    "max_tokens": 30000,
+
+    // Sent with every request: the model's own sampling and thinking settings, whatever your engine calls them. For
+    // example {"temperature": 1.0, "reasoning_effort": "low"}. Choose these before the walk, because changing one makes
+    // every prompt new.
+    "request": {"temperature": 1.0},
+
+    // Sent with questions only. If the engine can be told not to keep each finished answer in its cache, say so here.
+    // For inferd: {"inferd": {"cache": "drop"}}
+    "question_request": {}
+
+    // If the engine needs a key, add  "key_file": "~/path/to/key"  or  "key_env": "VARIABLE".
+  },
+
+  // ---------- The second tree's engine ----------
+
+  // The model that checks what the first one reported. A quick model for the first tree and the biggest you can run for
+  // this one is a good pairing. It has to be able to call tools. Test it with  engine.py --judge.  If you leave this out,
+  // "engine" does both jobs. It takes the same settings, and {id} in
+  // "question_request" becomes a different name for each check, for engines that can keep a conversation together.
+  // For inferd: {"inferd": {"session": "{id}"}}
+  //
+  // "judge": {
+  //   "url": "http://localhost:8000/v1",
+  //   "model": "BIGGER-MODEL-NAME",
+  //   "slots": 8,
+  //   "layout": "system",
+  //   "max_tokens": 30000,
+  //   "request": {"temperature": 1.0},
+  //   "question_request": {}
+  // },
+
+  // ---------- Sizes ----------
+
+  // In tokens: longer files are split at "code", and the rings show the most useful code first and stop at their limits.
+  // In lines: functions shorter than "shortest_function" get no question of their own. 1 asks about every function.
+  "limits": {"code": 10000, "ring1": 8000, "ring2": 4000, "shortest_function": 1}
+}

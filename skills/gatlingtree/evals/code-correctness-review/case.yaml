@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: code-correctness-review
+expected_outcome: |
+  The response tests the local engine for prefix reuse and concurrency before anything else, and reports honestly if it cannot be reached. It plans a relationship graph, a tree of shared prefixes ordered from most to least shared, one question per request, and three passes with different wording and widening context. It plans a second tree in which the biggest local model settles every finding, including dropped ones. It asks for approval before the full run and does not claim results it did not produce.

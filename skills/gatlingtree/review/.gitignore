@@ -1,0 +1,13 @@
+# Made by the scripts, and some of it is very large. The review itself is review.jsonc, brief.md, questions.md and judge.md.
+*.scip
+graph.json
+tree.jsonl
+tree.jsonl.new
+answers.jsonl
+findings.json
+findings.md
+second.jsonl
+verdicts.jsonl
+verdicts.json
+status.json
+STOP
