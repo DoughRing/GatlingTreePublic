@@ -13,9 +13,14 @@ and the third with ring 2 as well. {file}, {name} and {start} are filled in: the
 The text before the first kind goes at the end of every question.
 -->
 
-Answer this one question about the code under review, in the format the brief describes: one JSON object with
-`verdict`, `severity`, `rule`, `location`, `evidence`, `explanation` and `other_issues`. If it is clean, the
+Answer this one question about the code or document under review, in the format
+the brief describes: one JSON object with `verdict`, `severity`, `rule`,
+`location`, `evidence`, `explanation` and `other_issues`. If it is clean, the
 explanation is one sentence.
+
+The question kinds below are for code. For a document review, replace them with
+one question per requirement or section. Use the section heading and the source
+text as the target, and keep the same answer format.
 
 ## Correctness
 

@@ -17,7 +17,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 SCRIPTS = HERE.parent / "skills/gatlingtree/scripts"
 sys.path[:0] = [str(SCRIPTS), str(HERE)]
 import walk  # noqa: E402
-from engine import Engine  # noqa: E402
+from engine import Engine, Reply  # noqa: E402
 from fake_engine import FakeEngine, verdict  # noqa: E402
 from review import Review  # noqa: E402
 
@@ -78,7 +78,8 @@ class Case(unittest.TestCase):
         return out
 
     def journal(self):
-        return [json.loads(l) for l in open(self.folder / "answers.jsonl") if l.strip()]
+        with open(self.folder / "answers.jsonl") as f:
+            return [json.loads(l) for l in f if l.strip()]
 
     def answers(self):
         return [r for r in self.journal() if "answer" in r]
@@ -257,6 +258,31 @@ class Stopping(Case):
         again = {x["ask"] for x in e.questions()[n:]}
         self.assertEqual(again, {"Question 1.2.%d.%d" % (level, q) for level in (1, 2) for q in range(4)})
 
+    def test_duplicate_wordings_have_distinct_request_keys(self):
+        e = self.engine()
+        self.plant(e, areas=1, files=1, asks=1)
+        review = Review(self.folder)
+        node = next(n for n in review.nodes() if n.questions)
+        question = node.questions[0]
+        base = review.key(node, question)
+        for changed in (dict(question, about="another"), dict(question, kind="other"), dict(question, **{"pass": question["pass"] + 1})):
+            self.assertEqual(changed["ask"], question["ask"])
+            self.assertNotEqual(review.key(node, changed), base)
+
+    def test_request_settings_change_the_request_key(self):
+        e = self.engine()
+        self.plant(e, areas=1, files=1, asks=1)
+        review = Review(self.folder)
+        node = next(n for n in review.nodes() if n.questions)
+        question = node.questions[0]
+        base, original = review.key(node, question), dict(review.engine)
+        for name, value in (("layout", "turns"), ("question_request", {"drop": False}), ("max_tokens", 123), ("pair", True), ("request", {"temperature": 0}), ("model", "other")):
+            with self.subTest(setting=name):
+                review.engine.clear()
+                review.engine.update(original)
+                review.engine[name] = value
+                self.assertNotEqual(review.key(node, question), base)
+
 
 class Trouble(Case):
     def test_unusable_answers_are_asked_again_and_never_counted_as_clean(self):
@@ -291,7 +317,7 @@ class Trouble(Case):
         self.assertEqual(len(e.questions()), self.count)                    # and isn't asked again while nothing has changed
         self.plant(e, areas=1, files=2, max_tokens=600)
         self.walk()
-        self.assertEqual(len(e.questions()), self.count + 1)
+        self.assertEqual(len(e.questions()), self.count * 2)                 # max_tokens is part of every request key
 
     def test_it_stops_when_half_of_the_answers_run_out_of_room(self):
         e = self.engine(answer=lambda ask, body: (verdict("clean")[:20], "length") if ask[-1] in "012" else (verdict("clean"), "stop"))
@@ -312,6 +338,27 @@ class Trouble(Case):
         self.plant(e, areas=1, files=1)
         self.walk()
         self.assertEqual(self.answers()[0]["answer"]["evidence"], r're.match("\d+")')
+
+    def test_json_recovery_handles_an_incomplete_unicode_escape(self):
+        reply = Reply()
+        reply.text = r'{"verdict": "issue", "evidence": "bad \u12 escape"}'
+        reply.finish = "stop"
+        answer, wrong = walk.read_answer(reply)
+        self.assertIsNone(wrong)
+        self.assertEqual(answer["verdict"], "issue")
+
+    def test_a_rejected_load_is_not_retried_by_a_healthy_probe(self):
+        e = self.engine(context=100)                                         # loads are too long, but the probe is short
+        self.plant(e, areas=1, files=1, asks=1)
+        review = Review(self.folder)
+        walker = walk.Walk(review, Engine(review.engine), every=0)
+        try:
+            walker.load(next(review.nodes()))
+            self.assertIsNotNone(walker.fatal)
+            self.assertIn("rejected a load", walker.fatal)
+            self.assertIsNone(walker.trouble)
+        finally:
+            walker.close()
 
     def test_it_waits_for_an_engine_that_restarts(self):
         e = self.engine(slots=4, answer_time=lambda ask: .05)

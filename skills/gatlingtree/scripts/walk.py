@@ -32,7 +32,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from engine import Engine, Rejected, Unreachable
-from review import Review, fail, open_many_files, plural, seal
+from review import Review, fail, json_objects, open_many_files, plural, seal
 from tree import matches
 
 VERDICTS = ("issue", "clean", "unsure")
@@ -45,15 +45,9 @@ def say(text):
 
 def read_answer(reply):
     """-> (the answer, None), or (None, what was wrong with it)"""
-    text = reply.text
-    for text in (text, re.sub(r'\\(?!["\\/bfnrtu])', r"\\\\", text)):          # models sometimes leave a lone backslash
-        for m in re.finditer(r"\{", text):
-            try:
-                found, _ = json.JSONDecoder(strict=False).raw_decode(text, m.start())
-            except ValueError:
-                continue
-            if isinstance(found, dict) and found.get("verdict") in VERDICTS:
-                return found, None
+    for found in json_objects(reply.text):
+        if found.get("verdict") in VERDICTS:
+            return found, None
     return None, "cut off at the token limit" if reply.finish == "length" else "no readable answer"
 
 
@@ -75,19 +69,24 @@ class Walk:
         self.tried, self.scope = collections.Counter(), None
         self.running, self.live = 0, {}                                    # requests in progress, and their tokens so far
         self.answered = self.made = self.sent = self.reused = self.reread = 0
-        self.best = None
+        self.best, self.watcher = None, None
         self.recent = collections.deque(maxlen=50)                         # did the last questions find their prompt cached?
         self.ends, self.sending = collections.deque(maxlen=50), False       # did the last answers run out of room?
         self.rejected, self.trouble, self.fatal, self.lost, self.grumbled = 0, None, None, 0, 0.0
         self.total = self.left = self.gone = self.short = self.step = self.last_step = 0      # gone: won't be asked again. short: because they ran out of room
         self.where, self.began, self.busy = "", time.time(), collections.deque(maxlen=60)
         path = review.path(review.record)
-        torn = path.exists() and path.stat().st_size and open(path, "rb").read()[-1:] != b"\n"
+        torn = False
+        if path.exists() and path.stat().st_size:
+            with open(path, "rb") as f:
+                torn = f.read()[-1:] != b"\n"
         self.file = open(path, "a")
         try:                                                               # two walks at once would ask everything twice
             import fcntl
             fcntl.flock(self.file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            self.pool.shutdown()
+            self.file.close()
             fail("another walk is already running in this folder.")
         except (ImportError, OSError):
             pass                                                           # not every system can lock a file
@@ -177,8 +176,14 @@ class Walk:
             self.free.acquire()
         try:
             began, reply = time.time(), self.send(node.pieces, load=True)
-        except (Unreachable, Rejected) as e:
+        except Unreachable as e:
             self.trouble = self.trouble or str(e)
+            return
+        except Rejected as e:
+            self.fatal = "The engine rejected a load. " + str(e)
+            return
+        except Exception as e:
+            self.fatal = "The engine load failed. %s: %s" % (type(e).__name__, e)
             return
         finally:
             for _ in range(1 + self.engine.pair):
@@ -361,26 +366,32 @@ class Walk:
         return "Asking %s again that got no usable answer." % plural(self.left, "question")
 
     def run(self):
+        try:
+            return self._run()
+        finally:
+            self.close()
+
+    def _run(self):
         signal.signal(signal.SIGINT, self.stop)
         signal.signal(signal.SIGTERM, self.stop)
         todo, below, forks = self.plan()
         say("{:,} questions to ask in {:,} steps, {:,} at once. {:,} are already answered.".format(self.left, self.last_step, self.engine.slots, self.total - self.left))
         self.note({"start": round(time.time(), 1), "commit": self.review.header().get("commit"), "model": self.engine.model, "slots": self.engine.slots, "questions": self.left})
-        watcher = threading.Thread(target=self.watch, name="watch", daemon=True)
-        watcher.start()
+        self.watcher = threading.Thread(target=self.watch, name="watch", daemon=True)
+        self.watcher.start()
         while todo and not self.fatal:
             self.sending = True
             self.go(todo, below, forks)
             self.sending = False
             while self.running:                                            # the last few answers
                 time.sleep(.05)
-            if self.trouble and not self.engine_is_back():
+            if self.trouble and not self.fatal and not self.engine_is_back():
                 self.fatal = "The engine didn't come back."
             todo, below, forks = self.plan()                                # anything that failed gets another try
             if todo and not self.fatal:
                 say(self.more())
         self.over.set()
-        watcher.join(10)                                                    # if it were still printing as Python shuts down, Python would abort
+        self.watcher.join(10)                                               # if it were still printing as Python shuts down, Python would abort
         self.note({"stop": round(time.time(), 1), "why": self.fatal or "finished"})
         self.save_status(self.status())
         try:
@@ -397,6 +408,18 @@ class Walk:
         if self.gone > self.short:
             say("%s still without a usable answer after %d tries. Run the same command to try again." % (plural(self.gone - self.short, "question"), self.tries))
         return INCOMPLETE if self.gone else DONE
+
+    def close(self):
+        """Release the watcher, worker pool, and journal after a run."""
+        self.over.set()
+        if self.watcher is not None:
+            self.watcher.join(10)
+        self.pool.shutdown()
+        if not self.file.closed:
+            try:
+                self.file.close()
+            except OSError as e:
+                self.fatal = self.fatal or "Can't save to %s: %s" % (self.review.record, e)
 
     def wrap_up(self):
         """Something to do with the answers, once they are all in."""

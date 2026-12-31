@@ -119,7 +119,7 @@ class Engine:
         def one(words):
             try:
                 got.append(self.send(pieces, words, load=True))
-            except (Unreachable, Rejected) as e:
+            except Exception as e:
                 wrong.append(e)
         two = [threading.Thread(target=one, args=(words,)) for words in ("Ready?", "Set?")]
         [t.start() for t in two]
@@ -245,14 +245,23 @@ def check(engine, tokens, rnd):
 def lasts(engine, tokens, rnd):
     """Load a prompt piece by piece, then ask about the last piece a moment apart, as happens in a walk when slots come free
     one by one. -> how many questions had to read it again, or None if the engine doesn't say"""
-    text, got, asks = [filler(tokens, rnd), filler(3000, rnd)], [], []
+    text, got, asks, wrong = [filler(tokens, rnd), filler(3000, rnd)], [], [], []
     engine.load(text[:1])
     size = engine.load(text).size
+
+    def one(i):
+        try:
+            got.append(engine.send(text, "Write %s short sentences about item %d." % ("ten" if i else "sixty", i + 1), 100 if i else 800))
+        except Exception as e:
+            wrong.append(e)
+
     for i in range(4):
-        asks.append(threading.Thread(target=lambda i=i: got.append(engine.send(text, "Write %s short sentences about item %d." % ("ten" if i else "sixty", i + 1), 100 if i else 800))))
+        asks.append(threading.Thread(target=one, args=(i,)))
         asks[-1].start()
         time.sleep(.5)
     [t.join() for t in asks]
+    if wrong:
+        raise wrong[0]
     return None if any(r.cached is None for r in got) else sum(r.cached < .95 * size for r in got)
 
 
@@ -267,15 +276,19 @@ def test(engine, tokens, levels):
             break
     engine.layout = max(scores, key=scores.get)
     engine.pair = False
-    again = lasts(engine, tokens // 2, rnd)
-    if again:
-        print("    Lasts        {:<36} each piece would be read twice".format("%d of 4 questions read it again" % again))
-        engine.pair = True
-        paired = lasts(engine, tokens // 2, rnd)
-        engine.pair = paired is not None and paired < again
-        print("    in pairs     {:<36} {}".format("%d of 4 questions read it again" % paired, "OK" if engine.pair else "no better"))
-    elif again == 0:
-        print("    Lasts        {:<36} OK".format("every question found it"))
+    try:
+        again = lasts(engine, tokens // 2, rnd)
+        if again:
+            print("    Lasts        {:<36} each piece would be read twice".format("%d of 4 questions read it again" % again))
+            engine.pair = True
+            paired = lasts(engine, tokens // 2, rnd)
+            engine.pair = paired is not None and paired < again
+            print("    in pairs     {:<36} {}".format("%d of 4 questions read it again" % paired, "OK" if engine.pair else "no better"))
+        elif again == 0:
+            print("    Lasts        {:<36} OK".format("every question found it"))
+    except Exception as e:
+        print("    Lasts        FAILED: %s" % str(e)[:200])
+        return False
 
     print("\n  At once      Tokens per second      Prompt reused")
     base, best, top, flat, shared = [filler(tokens // 2, rnd), filler(tokens // 2, rnd)], 1, 0.0, 0, True
@@ -286,8 +299,8 @@ def test(engine, tokens, levels):
         def one(i):
             try:
                 got.append(engine.send(base, "Write forty short sentences about item %d." % (i + 1), 400))
-            except (Unreachable, Rejected) as e:
-                wrong.append(str(e)[:200])
+            except Exception as e:
+                wrong.append((str(e) if isinstance(e, (Unreachable, Rejected)) else "%s: %s" % (type(e).__name__, e))[:200])
         threads = [threading.Thread(target=one, args=(i,)) for i in range(n)]
         [t.start() for t in threads]
         [t.join() for t in threads]

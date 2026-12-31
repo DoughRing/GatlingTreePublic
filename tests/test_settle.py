@@ -38,14 +38,14 @@ def ruling(holds, severity="none", reason="Read it.", deciding="src/a.py:1 x", t
 
 
 class Settling(test_tree.Shop):
-    def first_tree(self, answer=reviewers, *walk, **more):
+    def first_tree(self, answer=reviewers, *walk, expect=0, **more):
         (self.folder / "judge.md").write_text(JUDGE.read_text())
         self.index()
         self.fake = FakeEngine(answer=answer)
         self.addCleanup(self.fake.close)
         self.settings(engine={"url": self.fake.url, "model": "small", "slots": 8}, **more)
         self.run_script("tree.py")
-        self.run_script("walk.py", *walk)
+        self.run_script("walk.py", *walk, expect=expect)
 
     def judge(self, answer, *args, expect=0, engine=None, **settings):
         self.big = engine or FakeEngine(answer=answer)
@@ -54,6 +54,13 @@ class Settling(test_tree.Shop):
         out = self.run_script("settle.py", *args, expect=expect)
         self.verdicts = json.loads((self.folder / "verdicts.json").read_text())
         return out, (self.folder / "report.md").read_text()
+
+    def empty_walk(self, answer):
+        self.first_tree(answer, "--tries", "1", "--only", "src/orders/save.py", expect=1)
+        self.run_script("collect.py")
+        findings = json.loads((self.folder / "findings.json").read_text())
+        self.assertEqual(findings["covered"], 0)
+        self.assertGreater(findings["failed"], 0)
 
     @staticmethod
     def about(body):
@@ -131,10 +138,12 @@ class Settling(test_tree.Shop):
             if self.about(body)[0] != "write_row":
                 return ruling("real", "minor")
             said.append(1)
-            return ruling("real", "minor" if len(said) == 1 else "major")
-        self.judge(answer)
+            severity = "minor" if len(said) == 1 else "major"
+            return ruling("real", severity, reason=severity + " reason.")
+        _, report = self.judge(answer)
         got = {v["about"]: (v["severity"], len(v["checks"])) for v in self.verdicts}
         self.assertEqual(got, {"apply_discount": ("minor", 2), "checkout": ("minor", 2), "write_row": ("major", 3)})
+        self.assertIn("One check said real (minor):** minor reason.", report)
 
     def test_a_check_that_disagreed_is_heard(self):
         """The best argument against a finding is the reason of the check that turned it down."""
@@ -234,6 +243,48 @@ class Settling(test_tree.Shop):
         self.assertIn("nothing to settle", out)
         self.assertIn("**Real and serious: 0. Real but minor: 0.**", report)
         self.assertEqual(self.big.log, [])
+
+    def test_collect_still_rejects_a_walk_that_never_ran(self):
+        self.index()
+        self.run_script("tree.py")
+        self.assertIn("Run walk.py first", self.run_script("collect.py", expect=1))
+
+    def test_all_invalid_answers_are_collected_and_settled(self):
+        self.empty_walk(lambda ask, body: ("not JSON", "stop"))
+        _, report = self.judge(lambda a, body: ruling("not_real"))
+        self.assertTrue(self.verdicts)
+        self.assertIn("Checked and Rejected", report)
+
+    def test_all_cut_answers_are_collected_and_settled(self):
+        self.empty_walk(lambda ask, body: (verdict("clean")[:20], "length"))
+        _, report = self.judge(lambda a, body: ruling("not_real"))
+        self.assertTrue(self.verdicts)
+        self.assertIn("Checked and Rejected", report)
+
+    def test_open_question_keeps_its_long_file_part(self):
+        source = {"src/long.py": "def first(x):\n    value = x + 1\n    return value\n\n\ndef later(x):\n    value = x + 2\n    return value\n"}
+        (self.root / "src/long.py").write_text(source["src/long.py"])
+        self.commit("long file")
+        self.index(files=source)
+        (self.folder / "judge.md").write_text(JUDGE.read_text())
+
+        def answer(ask, body):
+            if "`later`" in ask:
+                return verdict("unsure", explanation="Need more context."), "stop"
+            return verdict("clean"), "stop"
+
+        self.fake = FakeEngine(answer=answer)
+        self.addCleanup(self.fake.close)
+        self.settings(files="src/long.py", areas=[], read="brief.md", limits={"code": 16, "ring1": 0, "ring2": 0, "shortest_function": 1},
+                      engine={"url": self.fake.url, "model": "small", "slots": 4})
+        self.run_script("tree.py")
+        self.run_script("walk.py")
+        first = Review(self.folder)
+        second = Review(self.folder, "second.jsonl", "verdicts.jsonl", "judge")
+        settle.plant(first, second, False)
+        target = next(n for n in second.nodes() if any(q["about"] == "later" for q in n.questions))
+        self.assertIn("def later", target.text)
+        self.assertNotIn("def first", target.text)
 
     def test_a_verdict_written_as_text_counts(self):
         self.first_tree()
@@ -393,6 +444,14 @@ class JudgesEngine(unittest.TestCase):
             return good, out.getvalue()
         finally:
             fake.close()
+
+    def test_verdict_json_recovery_handles_multiple_objects_and_bad_escapes(self):
+        reply = engines.Reply()
+        reply.text = '{"holds": "not_real", "reason": "No."}\n{"holds": "real", "reason": "Yes."}'
+        self.assertEqual(settle.read_verdict(reply)["holds"], "not_real")
+        reply.text = ""
+        reply.calls = [{"name": "verdict", "arguments": r'{"holds": "real", "reason": "bad \u12 escape"}'}]
+        self.assertEqual(settle.read_verdict(reply)["holds"], "real")
 
     @staticmethod
     def able(ask, body):

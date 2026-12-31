@@ -49,6 +49,20 @@ def seal(*parts):
     return h.hexdigest()[:20]
 
 
+def json_objects(text):
+    """JSON objects in model output, with a second pass for lone backslashes."""
+    text = str(text or "")
+    escaped = re.sub(r'\\(?!["\\/bfnrt]|u[0-9a-fA-F]{4})', r"\\\\", text)
+    for candidate in (text, escaped):
+        for m in re.finditer(r"\{", candidate):
+            try:
+                found, _ = json.JSONDecoder(strict=False).raw_decode(candidate, m.start())
+            except ValueError:
+                continue
+            if isinstance(found, dict):
+                yield found
+
+
 class Node:
     """One piece of prompt. `pieces` is everything from the top of the tree down to and including this one."""
 
@@ -86,10 +100,13 @@ class Review:
         return self.folder / name
 
     def key(self, node, question):
-        """The fingerprint of one request: the whole prompt, the question, the model and how it is asked. An answer is
-        kept for as long as none of those change, so a second run asks only what is new."""
+        """The fingerprint of one request: the whole prompt, the question's identity and wording, and every setting that
+        changes the request. An answer is kept for as long as none of those change, so a second run asks only what is new."""
+        identity = json.dumps({k: question.get(k) for k in ("kind", "file", "about", "pass")}, sort_keys=True)
         again = ("check %d" % question["check"],) if "check" in question else ()      # the same question, asked independently
-        return seal(node.seal, question["ask"], self.engine.get("model", ""), json.dumps(self.engine.get("request", {}), sort_keys=True), *again)
+        return seal(node.seal, question["ask"], identity, self.engine.get("model", ""), self.engine.get("layout", "system"),
+                    str(self.engine.get("max_tokens", 30000)), str(bool(self.engine.get("pair", False))),
+                    json.dumps(self.engine.get("request", {}), sort_keys=True), json.dumps(self.engine.get("question_request", {}), sort_keys=True), *again)
 
     def header(self):
         path = self.path(self.tree)

@@ -20,6 +20,7 @@ says that one body refers to another definition: a call, a type, or a function p
 import argparse
 import collections
 import json
+import os
 import pathlib
 import re
 
@@ -175,16 +176,21 @@ def main():
     from tree import Code
     review = Review(a.folder)
     code = Code(review)
-    points, links, spots, guessed = build(a.index, code)
-    if not links:
-        fail("no links were found. Check that the index covers this code.")
-    wrong = code.mismatches(points)
-    if wrong > .05:
-        fail("%.0f%% of the definitions aren't where the index says. Make the index from a clean checkout of %s." % (100 * wrong, code.commit))
-    review.path("graph.json").write_text(json.dumps({"commit": code.commit, "points": points, "links": links, "spots": spots}))
-    print("graph.json: {:,} definitions in {:,} files, {:,} links".format(len(points), len({p["file"] for p in points.values()}), len(links)))
-    if guessed:
-        print("{:,} bodies were worked out from the layout, because the index doesn't give them.".format(guessed))
+    try:
+        points, links, spots, guessed = build(a.index, code)
+        if not points:
+            fail("no definitions were found. Check that the index covers this code.")
+        wrong = code.mismatches(points)
+        if wrong > .05:
+            fail("%.0f%% of the definitions aren't where the index says. Make the index from a clean checkout of %s." % (100 * wrong, code.commit))
+        path = review.path(os.path.expanduser(review.settings.get("graph", "graph.json")))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"commit": code.commit, "points": points, "links": links, "spots": spots}))
+        print("{}: {:,} definitions in {:,} files, {:,} links".format(path.name, len(points), len({p["file"] for p in points.values()}), len(links)))
+        if guessed:
+            print("{:,} bodies were worked out from the layout, because the index doesn't give them.".format(guessed))
+    finally:
+        code.close()
 
 
 if __name__ == "__main__":

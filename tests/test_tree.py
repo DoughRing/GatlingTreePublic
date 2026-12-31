@@ -218,6 +218,7 @@ class Graphs(Shop):
         real, graphs.documents = graphs.documents, lambda path: [(file, rows)]
         try:
             code = tree.Code(Review(self.folder))
+            self.addCleanup(code.close)
             points, links, spots, _ = graphs.build([str(self.root)], code)
         finally:
             graphs.documents = real
@@ -259,6 +260,28 @@ class Graphs(Shop):
             (self.root / f).write_text("# moved\n# moved\n" + FILES[f])
         self.commit("moved")
         self.assertIn("doesn't match commit", self.run_script("tree.py", expect=1))
+
+    def test_a_body_only_commit_still_invalidates_the_graph(self):
+        self.index()
+        changed = SAVE.replace("total -= order.discount", "total = order.total - order.discount")
+        (self.root / "src/orders/save.py").write_text(changed)
+        self.commit("body only")
+        self.assertIn("doesn't match commit", self.run_script("tree.py", expect=1))
+
+    def test_a_zero_link_index_is_allowed(self):
+        source = {"src/lonely.py": "def lonely(x):\n    return x\n"}
+        (self.root / "src/lonely.py").write_text(source["src/lonely.py"])
+        self.commit("lonely")
+        self.index(files=source)
+        saved = json.loads((self.folder / "graph.json").read_text())
+        self.assertEqual(saved["links"], [])
+        self.assertTrue(saved["points"])
+
+    def test_a_custom_graph_output_path_is_used(self):
+        self.settings(graph="indexes/custom.json")
+        self.index()
+        self.assertTrue((self.folder / "indexes/custom.json").exists())
+        self.run_script("tree.py")
 
     def test_names(self):
         for s, want in (("rust-analyzer cargo shop 0.1.0 orders/save/impl#[Order][Save]save().", ("Order", "save", "().")),
@@ -473,6 +496,26 @@ class Engines(unittest.TestCase):
 
     def test_it_suggests_the_level_where_output_stops_rising(self):
         self.assertIn('"slots": 8', self.check("system")[2])
+
+    def test_pair_load_captures_worker_exceptions(self):
+        e = engines.Engine.__new__(engines.Engine)
+        e.pair = True
+        def send(*args, **kwargs):
+            raise RuntimeError("worker failed")
+        e.send = send
+        with self.assertRaisesRegex(RuntimeError, "worker failed"):
+            e.load(["prompt"])
+
+    def test_lasts_captures_worker_exceptions(self):
+        class Broken:
+            def load(self, pieces):
+                reply = engines.Reply()
+                reply.prompt = reply.size = 1
+                return reply
+            def send(self, *args, **kwargs):
+                raise RuntimeError("worker failed")
+        with self.assertRaisesRegex(RuntimeError, "worker failed"):
+            engines.lasts(Broken(), 10, random.Random(1))
 
 
 class Collecting(Shop):

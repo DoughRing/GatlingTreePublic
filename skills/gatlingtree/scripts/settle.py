@@ -31,9 +31,9 @@ import threading
 import time
 import uuid
 
-from collect import collect, fenced, last_name, lines, place, plain, write
+from collect import collect, fenced, has_run, last_name, lines, place, plain, write
 from engine import Engine, Rejected
-from review import Review, fail, plural
+from review import Review, fail, json_objects, plural
 from tree import Code, matches
 from walk import Walk, options, say
 
@@ -118,6 +118,7 @@ class Desk:
     def close(self):
         if self.shelf:
             self.shelf.close()
+        self.code.close()
 
 
 def find(shelf, pattern, path):
@@ -167,7 +168,7 @@ def wording(p):
 def plant(first, review, minor):
     """Write second.jsonl from the first tree and its answers. -> how many problems there are to settle"""
     found, count = collect(first)
-    if not count["covered"]:
+    if not count["covered"] and not has_run(first):
         fail("none of the tree's questions have answers yet. Run walk.py first.")
     write(first, found, count)
     if not review.path("judge.md").exists():
@@ -183,6 +184,12 @@ def plant(first, review, minor):
             steps[node.file].append([node])
         elif node.step is not None:
             steps[node.file][-1].append(node)
+    source_parts = {}                                                       # question fingerprint -> part in the first tree
+    for file, parts in steps.items():
+        for k, levels in enumerate(parts):
+            for node in levels:
+                for q in node.questions:
+                    source_parts[file, first.key(node, q)] = k
     out, ids, total = [], {}, 0
 
     def add(parent, name, text, **more):
@@ -219,7 +226,10 @@ def plant(first, review, minor):
         shares = [[] for _ in parts]
         for p in todo[file]:                                                 # a long file is in parts, so find the one that is quoted
             quoted = lines(p["reports"][0]["evidence"])
-            shares[next((k for k, levels in enumerate(parts) if any(q in plain(levels[0].text) for q in quoted)), 0)].append(p)
+            part = next((k for k, levels in enumerate(parts) if any(q in plain(levels[0].text) for q in quoted)), None)
+            if part is None:                                                 # open questions have no quote; use their original fingerprint
+                part = next((source_parts[file, r.get("answer")] for r in p["reports"] if (file, r.get("answer")) in source_parts), 0)
+            shares[part].append(p)
         for levels, share in zip(parts, shares):
             if share:
                 ask(branch(levels[0].parent), levels[0].name, "".join(x.text for x in levels), share, file=file, areas=levels[0].areas)
@@ -323,17 +333,13 @@ class Settle(Walk):
 
 def read_verdict(reply):
     """From the verdict tool, or from JSON in the text if the model wrote it out instead."""
-    tries = [c["arguments"] for c in reply.calls if c["name"] == "verdict"]
-    if not reply.calls and "holds" in reply.text:
-        tries += re.findall(r"\{.*\}", reply.text, re.S)
+    tries = [c["arguments"] for c in reply.calls or () if c["name"] == "verdict"]
+    tries += [reply.text]
     for words in tries:
-        try:
-            v = json.loads(words, strict=False)
-        except ValueError:
-            continue
-        if isinstance(v, dict) and v.get("holds") in ("real", "not_real", "unsure") and v.get("reason"):
-            v["severity"] = v.get("severity") if v.get("severity") in ("major", "minor") and v["holds"] != "not_real" else "minor" if v["holds"] == "real" else "none"
-            return v
+        for v in json_objects(words):
+            if v.get("holds") in ("real", "not_real", "unsure") and v.get("reason"):
+                v["severity"] = v.get("severity") if v.get("severity") in ("major", "minor") and v["holds"] != "not_real" else "minor" if v["holds"] == "real" else "none"
+                return v
     return None
 
 
@@ -402,7 +408,7 @@ def report(review):
         r["decided"], r["severity"], best = tally(r["checks"]) if len(r["checks"]) > 1 else ("not checked", "none", {})
         r["title"] = plain(best.get("title")).rstrip(".")[:160] or r["about"] or r["file"].split("/")[-1]
         r["reason"], r["deciding"] = str(best.get("reason", "")).strip(), str(best.get("deciding", "")).strip("\n")
-        r["against"] = ["**One check said %s:** %s" % (vote(c), short(c["reason"])) for c in r["checks"] if best and c["holds"] != best["holds"]]
+        r["against"] = ["**One check said %s:** %s" % (vote(c), short(c["reason"])) for c in r["checks"] if best and disagree(best, c)]
     rows = sorted(rows.values(), key=lambda r: (ORDER[r["severity"]], -sum(c["holds"] == "real" for c in r["checks"]) / max(1, len(r["checks"])), r["file"], r["about"]))
 
     pick = lambda decided, severity=None: [r for r in rows if r["decided"] == decided and severity in (None, r["severity"])]
@@ -473,7 +479,10 @@ def main():
         return
     say("%s to settle, with two checks each." % plural(count, "problem"))
     desk = Desk(Code(review, first.header().get("commit")))
-    sys.exit(Settle(review, Engine(review.engine), desk, only=a.only, steps=a.steps, tries=a.tries, every=a.every, patience=a.patience * 60, thinking=a.thinking).run())
+    try:
+        sys.exit(Settle(review, Engine(review.engine), desk, only=a.only, steps=a.steps, tries=a.tries, every=a.every, patience=a.patience * 60, thinking=a.thinking).run())
+    finally:
+        desk.close()
 
 
 if __name__ == "__main__":

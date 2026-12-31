@@ -115,6 +115,11 @@ def rank(p):
 
 # ---------------------------------------------------------------- the answers
 
+def has_run(review):
+    """Whether walk.py has written a sitting or any work to this journal."""
+    return any({"start", "stop", "load", "failed", "answer"} & r.keys() for r in review.journal())
+
+
 def collect(review):
     """-> the problems, worst first, and how much of the tree has been answered"""
     answers, failed = {}, {}
@@ -242,7 +247,7 @@ def main():
     ap.add_argument("folder")
     review = Review(ap.parse_args().folder)
     results, count = collect(review)
-    if count["covered"] == 0:
+    if count["covered"] == 0 and not has_run(review):
         fail("none of the tree's questions have answers yet. Run walk.py first.")
     tally = write(review, results, count)
     print("findings.md: {:,} problems from {:,} answers. Major: {} agreed, {} uncertain, {} dropped.".format(

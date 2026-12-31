@@ -96,6 +96,18 @@ class Code:
             self.split[path] = self.text(path).split("\n")
         return self.split[path]
 
+    def close(self):
+        """Close the git cat-file process, if this code reader started one."""
+        if self.git is not None:
+            process, self.git = self.git, None
+            for stream in (process.stdin, process.stdout):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
+            process.wait()
+
     def mismatches(self, points):
         """The share of definitions whose name isn't on the line the index gives. High means the wrong commit."""
         named = [(p, name_of(s)[1]) for s, p in sorted(points.items()) if re.search(r"(\(\+?\w*\)\.|#)$", s)]
@@ -129,10 +141,11 @@ def name_of(symbol):
 
 class Graph:
     def __init__(self, review, code, tests):
-        g = json.loads(review.path("graph.json" if "graph" not in review.settings else os.path.expanduser(review.settings["graph"])).read_text())
+        path = review.path("graph.json" if "graph" not in review.settings else os.path.expanduser(review.settings["graph"]))
+        g = json.loads(path.read_text())
         self.points, self.spots, self.code = g["points"], g.get("spots", {}), code
-        if code.mismatches(self.points) > .05:
-            fail("graph.json doesn't match commit %s. Make the index again from a clean checkout of it, then run graph.py." % code.commit[:12])
+        if ("commit" in g and g["commit"] != code.commit) or code.mismatches(self.points) > .05:
+            fail("%s doesn't match commit %s. Make the index again from a clean checkout of it, then run graph.py." % (path.name, code.commit[:12]))
         self.uses = collections.defaultdict(collections.Counter)            # what a definition refers to
         self.ties = collections.defaultdict(collections.Counter)            # the same links, both ways
         near = collections.defaultdict(set)
@@ -436,6 +449,12 @@ class Builder:
         return out
 
     def build(self):
+        try:
+            return self._build()
+        finally:
+            self.code.close()
+
+    def _build(self):
         files = self.judged()
         if not files:
             fail("there are no files to review.")

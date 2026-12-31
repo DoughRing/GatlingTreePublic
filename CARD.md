@@ -2,7 +2,7 @@
 id: GatlingTreePublic
 kind: method
 status: experimental
-version: 0.1
+version: 0.2
 updated: 2026-12-31
 summary: Public skill for unattended local-model code and document reviews using cached prompt trees.
 scope:
@@ -22,14 +22,15 @@ source:
 
 ## What it is
 
-A clean public edition of the GatlingTree review method and its shareable skill
-package. It reviews code or documents on local inference hardware by asking one
-narrow question per request over trees of shared cached prompts, then checking
-serious findings and unanswered questions in a second stage.
+This public edition provides the GatlingTree review method and its shareable
+skill package. It reviews code or documents on local inference hardware by asking
+one narrow question per request over trees of shared cached prompts. A second
+stage checks serious findings and unanswered questions; minor problems are
+optional.
 
 ## When to use it, and when not
 
-- Use it for whole-codebase or whole-document reviews that can run unattended.
+- Use it for large code or document reviews that can run unattended.
 - Do not use it for a quick answer or a small diff; use an ordinary review.
 - It requires a local engine with prefix caching, shared cache storage, and
   useful concurrency, plus an indexer for code reviews.
@@ -43,10 +44,15 @@ serious findings and unanswered questions in a second stage.
 
 ## Status
 
-Experimental public edition. The runner has passed its test suite; full-size
-walks and larger-judge validation remain open.
+Experimental public edition. The included test suite passes. Full-size walks
+and larger-judge validation remain open; the second stage has only been
+checked with the same model as reviewer and judge on a small sample. See
+`skills/gatlingtree/README.md#validation-status` and
+`skills/gatlingtree/references/method.md#evidence-and-limits`.
 
 ## Changelog
 
-- 0.1 (2026-12-31): created as a clean public export without private experiments,
+- 0.2 (2026-12-31): applied runner fixes, added regression tests and a smoke test,
+  and completed the Humanizer rewrite and public metadata.
+- 0.1 (2026-12-31): created a clean public export without private experiments,
   library history, or personal identifiers.

@@ -14,7 +14,13 @@ you know about.
 
 ## Pull requests
 
-Keep changes focused. Run the test suite before submitting a pull request:
+Keep changes focused. Run the quick smoke test before submitting a pull request:
+
+```
+./smoke.sh
+```
+
+Run the full integration suite for changes to the runner:
 
 ```
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover tests

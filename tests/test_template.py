@@ -50,10 +50,11 @@ class Template(test_tree.Shop):
         report = (self.folder / "report.md").read_text()
         self.assertIn("**Real and serious: 1. Real but minor: 0.**", report)
         self.assertIn("### 1. The total can go below zero", report)
-        models = {json.loads(line).get("model") for line in open(self.folder / "verdicts.jsonl")}
+        with open(self.folder / "verdicts.jsonl") as f:
+            models = {json.loads(line).get("model") for line in f}
         self.assertEqual(models - {None}, {"BIGGER-MODEL-NAME"})
         ignored = (self.folder / ".gitignore").read_text().split("\n")
-        self.assertEqual({f.name for f in self.folder.iterdir()} - set(ignored), {"review.jsonc", "brief.md", "questions.md", "judge.md", ".gitignore", "report.md"})
+        self.assertEqual({f.name for f in self.folder.iterdir()} - set(ignored), {"review.jsonc", "brief.md", "questions.md", "judge.md", ".gitignore", "report.md", "LICENSE"})
 
 
 if __name__ == "__main__":
